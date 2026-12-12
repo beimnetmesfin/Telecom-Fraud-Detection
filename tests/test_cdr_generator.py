@@ -170,7 +170,7 @@ def test_same_seed_produces_identical_records():
 def test_subscriber_identity_is_stable_across_records():
     generator = CDRGenerator(random_seed=42)
 
-    records = generator.generate_batch(100)
+    records = generator.generate_batch(500)
 
     subscribers = {}
 
@@ -187,8 +187,165 @@ def test_subscriber_identity_is_stable_across_records():
                 subscribers[subscriber_id]["CALLING_IMSI"]
                 == record.CALLING_IMSI
             )
+
+            assert (
+                subscribers[subscriber_id]["CALLING_IMEI"]
+                == record.CALLING_IMEI
+            )
         else:
             subscribers[subscriber_id] = {
                 "CALLING_NBR": record.CALLING_NBR,
                 "CALLING_IMSI": record.CALLING_IMSI,
+                "CALLING_IMEI": record.CALLING_IMEI,
             }
+
+
+def test_subscriber_calling_carrier_is_stable():
+    generator = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=20,
+    )
+
+    records = generator.generate_batch(1000)
+
+    subscriber_carriers = {}
+
+    for record in records:
+        subscriber_id = record.CALLING_SUB_ID
+
+        if subscriber_id in subscriber_carriers:
+            assert (
+                subscriber_carriers[subscriber_id]
+                == record.CALLING_CARRIER
+            )
+        else:
+            subscriber_carriers[subscriber_id] = (
+                record.CALLING_CARRIER
+            )
+
+
+def test_subscriber_home_cell_is_stable():
+    generator = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=20,
+    )
+
+    records = generator.generate_batch(1000)
+
+    subscriber_cells = {}
+
+    for record in records:
+        subscriber_id = record.CALLING_SUB_ID
+
+        if subscriber_id in subscriber_cells:
+            assert (
+                subscriber_cells[subscriber_id]
+                == record.CELL_A
+            )
+        else:
+            subscriber_cells[subscriber_id] = record.CELL_A
+
+
+def test_subscribers_have_different_behavioral_profiles():
+    generator = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=100,
+    )
+
+    records = generator.generate_batch(2000)
+
+    calling_carriers = {
+        record.CALLING_CARRIER
+        for record in records
+    }
+
+    home_cells = {
+        record.CELL_A
+        for record in records
+    }
+
+    assert len(calling_carriers) == 2
+    assert len(home_cells) > 1
+
+
+def test_cell_b_uses_a_subscriber_specific_cell():
+    generator = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=20,
+    )
+
+    records = generator.generate_batch(500)
+
+    for record in records:
+        assert record.CELL_B.startswith("CELL-ET-")
+
+
+def test_normal_subscribers_have_variable_international_calling_rates():
+    generator = CDRGenerator(random_seed=42)
+
+    records = generator.generate_batch(
+        n_records=3000,
+        fraud_rate=0.0,
+    )
+
+    international_count = sum(
+        record.CALLED_COUNTRY != "ET"
+        for record in records
+    )
+
+    international_rate = international_count / len(records)
+
+    assert 0.04 < international_rate < 0.12
+
+
+def test_fraud_records_have_higher_international_calling_rate():
+    generator = CDRGenerator(random_seed=42)
+
+    records = generator.generate_batch(
+        n_records=3000,
+        fraud_rate=1.0,
+    )
+
+    international_count = sum(
+        record.CALLED_COUNTRY != "ET"
+        for record in records
+    )
+
+    international_rate = international_count / len(records)
+
+    assert 0.16 < international_rate < 0.30
+
+
+def test_profiles_are_reproducible_with_the_same_seed():
+    generator_one = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=50,
+    )
+
+    generator_two = CDRGenerator(
+        random_seed=42,
+        subscriber_pool_size=50,
+    )
+
+    records_one = generator_one.generate_batch(500)
+    records_two = generator_two.generate_batch(500)
+
+    assert (
+        [record.to_dict() for record in records_one]
+        == [record.to_dict() for record in records_two]
+    )
+
+
+def test_boolean_random_seed_is_rejected():
+    with pytest.raises(ValueError, match="random_seed"):
+        CDRGenerator(random_seed=True)
+
+
+def test_boolean_subscriber_pool_size_is_rejected():
+    with pytest.raises(ValueError, match="subscriber_pool_size"):
+        CDRGenerator(subscriber_pool_size=True)
+
+
+def test_boolean_fraud_rate_is_rejected():
+    with pytest.raises(ValueError, match="fraud_rate"):
+        CDRGenerator(fraud_rate=True)
